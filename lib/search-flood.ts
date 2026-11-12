@@ -3,7 +3,7 @@ import type { SearchBooksOptions } from "@/lib/genre-search";
 import { hasGoogleBooksApiKey, isGoogleBooksBusy, searchGoogleBooks, type GoogleBooksPageResult } from "@/lib/google-books";
 import { searchGutendex } from "@/lib/gutendex";
 import { hasIsbndbApiKey, searchIsbndb } from "@/lib/isbndb";
-import { searchOpenLibrary } from "@/lib/open-library";
+import { isOpenLibraryEnabled, searchOpenLibrary } from "@/lib/open-library";
 import {
   createDeadline,
   type Deadline,
@@ -220,8 +220,8 @@ export async function fetchSearchProviderFlood(input: {
     );
   }
 
-  // Open Library in the SAME wave — do not wait for commercial to finish first.
-  if (!input.genreMode) {
+  // Open Library in the SAME wave — skipped unless OPEN_LIBRARY_ENABLED=true.
+  if (!input.genreMode && isOpenLibraryEnabled()) {
     const olQuery = (
       normalized.kind === "author"
         ? normalized.raw || catalogQuery

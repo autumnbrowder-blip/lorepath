@@ -24,8 +24,9 @@ type BookCoverProps = {
 
 /**
  * Shared cover image with fallback chain:
- * Open Library / stored cover URL → local /images placeholder →
+ * stored Google / other remote cover → local /images placeholder →
  * inline “Ancient volume” (if even the local asset fails).
+ * Open Library cover hosts are skipped unless OPEN_LIBRARY_ENABLED=true.
  * Plain <img> only — never next/image (Netlify image function).
  */
 export function BookCover({

@@ -4,7 +4,7 @@ import {
   knownWorkMatchesQuery,
   type KnownWorkEditions,
 } from "@/lib/known-editions";
-import { searchOpenLibrary } from "@/lib/open-library";
+import { isOpenLibraryEnabled, searchOpenLibrary } from "@/lib/open-library";
 import type { BookSummary } from "@/types/book";
 
 function hasExactTitle(books: BookSummary[], title: string): boolean {
@@ -64,6 +64,16 @@ async function softIsbn(isbn: string): Promise<BookSummary | null> {
   }
 }
 
+async function softOpenLibrarySearch(query: string): Promise<BookSummary[]> {
+  if (!isOpenLibraryEnabled()) return [];
+  try {
+    const page = await searchOpenLibrary(query, 1);
+    return page.books;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * When page-1 text search is missing a known exact title edition, pull
  * phrase/ISBN hits and merge them in. Never replaces the user's query silently.
@@ -93,9 +103,7 @@ export async function fetchTitleSearchFallbacks(
   if (known) {
     const [phraseBooks, olBooks, ...isbnBooks] = await Promise.all([
       softGooglePhrase(known.googlePhrase),
-      searchOpenLibrary(known.matchTitle, 1)
-        .then((r) => r.books)
-        .catch(() => []),
+      softOpenLibrarySearch(known.matchTitle),
       ...known.isbns.map((isbn) => softIsbn(isbn)),
     ]);
 
@@ -115,9 +123,7 @@ export async function fetchTitleSearchFallbacks(
     if (!hasKnownEdition([...existing, ...recovered], known)) {
       const [gAuthor, olAuthor] = await Promise.all([
         softGooglePhrase(known.authorHint),
-        searchOpenLibrary(known.authorHint, 1)
-          .then((r) => r.books)
-          .catch(() => []),
+        softOpenLibrarySearch(known.authorHint),
       ]);
       recovered.push(
         ...[...gAuthor, ...olAuthor].filter((b) =>
@@ -129,9 +135,7 @@ export async function fetchTitleSearchFallbacks(
     // Generic: exact phrase intitle + plain OL title search
     const [phraseBooks, olBooks] = await Promise.all([
       softGooglePhrase(`intitle:"${trimmed.replace(/"/g, "")}"`),
-      searchOpenLibrary(trimmed, 1)
-        .then((r) => r.books)
-        .catch(() => []),
+      softOpenLibrarySearch(trimmed),
     ]);
     recovered.push(
       ...phraseBooks.filter((b) => isExactTitleMatch(trimmed, b.title)),

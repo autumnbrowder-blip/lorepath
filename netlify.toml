@@ -9,3 +9,6 @@
 [build.environment]
   # Kill public.books REST until PostgREST 57014s recover. Set false to resume.
   DISABLE_BOOKS_REST = "true"
+  # Open Library must stay disabled until we switch to their data dumps or
+  # get written permission. They do not want to be a production backend.
+  OPEN_LIBRARY_ENABLED = "false"

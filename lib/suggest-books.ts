@@ -3,7 +3,7 @@ import {
   isGoogleBooksBusy,
   searchGoogleBooks,
 } from "@/lib/google-books";
-import { searchOpenLibrary } from "@/lib/open-library";
+import { isOpenLibraryEnabled, searchOpenLibrary } from "@/lib/open-library";
 import { dedupeBooks } from "@/lib/book-utils";
 import {
   buildSearchSuggestions,
@@ -42,8 +42,9 @@ function setCachedSuggest(key: string, result: SuggestBooksResult) {
 }
 
 /**
- * Lightweight suggestion flood — Google + Open Library page 1 only.
- * Fast enough for debounced typeahead; not a replacement for full search.
+ * Lightweight suggestion flood — Google (and Open Library only when
+ * OPEN_LIBRARY_ENABLED=true). Fast enough for debounced typeahead; not a
+ * replacement for full search.
  */
 export async function suggestBooks(query: string): Promise<SuggestBooksResult> {
   const trimmed = query.trim();
@@ -63,9 +64,10 @@ export async function suggestBooks(query: string): Promise<SuggestBooksResult> {
 
   const settled = await Promise.allSettled(
     queries.flatMap((q) => {
-      const tasks: Promise<{ books: BookSummary[] }>[] = [
-        searchOpenLibrary(q, 1),
-      ];
+      const tasks: Promise<{ books: BookSummary[] }>[] = [];
+      if (isOpenLibraryEnabled()) {
+        tasks.push(searchOpenLibrary(q, 1));
+      }
       if (hasGoogleBooksApiKey() && !isGoogleBooksBusy()) {
         tasks.push(searchGoogleBooks(q, 1));
       }

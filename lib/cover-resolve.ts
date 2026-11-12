@@ -4,13 +4,19 @@ import type { BookSummary } from "@/types/book";
  * Shared book-cover resolution for Browse cards and detail pages.
  *
  * Order:
- *  1. Stored Google thumbnail (zoom=1) or OL /b/id/N-M.jpg
- *  2. Other remote covers (not Hardcover)
- *  3. Open Library cover by ISBN last (often 404)
- *  4. Local fantasy placeholder
+ *  1. Stored Google thumbnail (zoom=1)
+ *  2. Other remote covers (not Hardcover, not Open Library unless enabled)
+ *  3. Local fantasy placeholder
  *
- * Never waits on Hardcover. Hardcover CDN URLs are skipped.
+ * Open Library cover hosts stay unused unless OPEN_LIBRARY_ENABLED=true
+ * (must remain off until data dumps or written permission). Never waits
+ * on Hardcover. Hardcover CDN URLs are skipped.
  */
+
+/** Server-only flag; client bundles see it unset and skip OL covers. */
+function allowOpenLibraryCovers(): boolean {
+  return process.env.OPEN_LIBRARY_ENABLED === "true";
+}
 
 /** Fantasy parchment texture already used across LorePath UI. */
 export const BOOK_COVER_PLACEHOLDER = "/images/parchment.webp";
@@ -85,6 +91,7 @@ export function openLibraryOlidFromBookId(id: string): string | null {
 }
 
 export function openLibraryCoverByIsbn(isbn: string | null | undefined): string | null {
+  if (!allowOpenLibraryCovers()) return null;
   const digits = normalizeIsbn(isbn);
   if (!digits) return null;
   return `https://covers.openlibrary.org/b/isbn/${digits}-M.jpg?default=false`;
@@ -99,16 +106,18 @@ function isOpenLibraryIsbnCoverUrl(url: string): boolean {
 }
 
 export function openLibraryCoverByOlid(id: string): string | null {
+  if (!allowOpenLibraryCovers()) return null;
   const olid = openLibraryOlidFromBookId(id);
   if (!olid) return null;
   return `https://covers.openlibrary.org/b/olid/${olid}-M.jpg?default=false`;
 }
 
-/** Google or OL /b/id/N-M.jpg — usable as the first <img> src. */
+/** Google or (when enabled) OL /b/id/N-M.jpg — usable as the first <img> src. */
 function primaryStoredCover(book: CoverBook): string | null {
   for (const raw of [book.coverUrl, book.coverImage]) {
     const value = raw?.trim();
     if (!value || isHardcoverCoverUrl(value)) continue;
+    if (!allowOpenLibraryCovers() && isOpenLibraryCoverUrl(value)) continue;
     if (isGoogleCoverUrl(value)) return normalizeGoogleCoverUrl(value);
     if (isOpenLibraryCoverIdUrl(value)) return value;
   }
@@ -128,6 +137,7 @@ function otherRemoteCover(book: CoverBook): string | null {
   for (const raw of [book.coverUrl, book.coverImage]) {
     const value = raw?.trim();
     if (!value || isHardcoverCoverUrl(value)) continue;
+    if (!allowOpenLibraryCovers() && isOpenLibraryCoverUrl(value)) continue;
     if (isGoogleCoverUrl(value)) continue;
     if (value.startsWith("/") && !value.startsWith("//")) continue;
     return value;
@@ -145,7 +155,8 @@ export function preferCoverUrl(
   const cleaned = urls
     .map((url) => url?.trim() ?? "")
     .filter(Boolean)
-    .filter((url) => !isHardcoverCoverUrl(url));
+    .filter((url) => !isHardcoverCoverUrl(url))
+    .filter((url) => allowOpenLibraryCovers() || !isOpenLibraryCoverUrl(url));
 
   const google = cleaned.find((url) => isGoogleCoverUrl(url));
   if (google) return normalizeGoogleCoverUrl(google);
@@ -191,6 +202,7 @@ export function getCoverCandidates(book: CoverBook): string[] {
     const value = url?.trim();
     if (!value) return;
     if (isHardcoverCoverUrl(value)) return;
+    if (!allowOpenLibraryCovers() && isOpenLibraryCoverUrl(value)) return;
     if (ordered.includes(value)) return;
     ordered.push(value);
   };
@@ -221,12 +233,16 @@ export function resolveCoverSrc(book: CoverBook): string {
 }
 
 /**
- * Fill / replace coverUrl with Google zoom=1, else OL ISBN.
- * Hardcover URLs are treated as missing so they never block OL fallback.
+ * Fill / replace coverUrl with Google zoom=1, else a non-OL remote when
+ * Open Library covers are disabled. Hardcover and (when disabled) OL URLs
+ * are treated as missing so they never become <img> src.
  */
 export function fillMissingCoverUrl<T extends CoverBook>(book: T): T {
   const existing = book.coverUrl?.trim() || null;
   const hardcoverOnly = Boolean(existing && isHardcoverCoverUrl(existing));
+  const openLibraryBlocked = Boolean(
+    existing && !allowOpenLibraryCovers() && isOpenLibraryCoverUrl(existing)
+  );
   const google = existing && isGoogleCoverUrl(existing)
     ? normalizeGoogleCoverUrl(existing)
     : null;
@@ -235,10 +251,15 @@ export function fillMissingCoverUrl<T extends CoverBook>(book: T): T {
     return google === existing ? book : { ...book, coverUrl: google };
   }
 
-  if (existing && !hardcoverOnly) return book;
+  if (existing && !hardcoverOnly && !openLibraryBlocked) return book;
 
-  const remote = resolveRemoteCoverUrl({ ...book, coverUrl: hardcoverOnly ? null : existing });
-  return remote ? { ...book, coverUrl: remote } : { ...book, coverUrl: hardcoverOnly ? null : existing };
+  const remote = resolveRemoteCoverUrl({
+    ...book,
+    coverUrl: hardcoverOnly || openLibraryBlocked ? null : existing,
+  });
+  return remote
+    ? { ...book, coverUrl: remote }
+    : { ...book, coverUrl: hardcoverOnly || openLibraryBlocked ? null : existing };
 }
 
 /**

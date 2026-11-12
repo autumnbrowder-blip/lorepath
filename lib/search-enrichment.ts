@@ -10,7 +10,11 @@ import {
   hasIsbndbApiKey,
   searchIsbndb,
 } from "@/lib/isbndb";
-import { getOpenLibraryWorkBlurb, isOpenLibraryId } from "@/lib/open-library";
+import {
+  getOpenLibraryWorkBlurb,
+  isOpenLibraryEnabled,
+  isOpenLibraryId,
+} from "@/lib/open-library";
 import { withTimeout } from "@/lib/provider-resilience";
 import type { BookSummary } from "@/types/book";
 
@@ -79,7 +83,7 @@ async function findDescription(
 ): Promise<{ supplement: Supplement; source: DescriptionSource } | null> {
   const authors = authorFor(book);
 
-  if (isOpenLibraryId(book.id)) {
+  if (isOpenLibraryEnabled() && isOpenLibraryId(book.id)) {
     const work = await getOpenLibraryWorkBlurb(book.id);
     const description = usableDescription(work?.description);
     if (description) {

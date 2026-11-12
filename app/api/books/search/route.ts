@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 /** Override per-fetch force-cache so provider results cannot leak across q. */
 export const fetchCache = "force-no-store";
-/** Allow Open Library's ~12s search.json budget to finish (Google is optional). */
+/** Catalog search budget (Google / ISBNdb / Hardcover). Open Library is off. */
 export const maxDuration = 15;
 
 const NO_STORE_HEADERS = {
@@ -17,8 +17,8 @@ const NO_STORE_HEADERS = {
 } as const;
 
 /**
- * Cached NYT first, then Open Library / ISBNdb / Google.
- * Gutendex only for clear public-domain classics. Never calls Hardcover.
+ * Cached NYT first, then Google / ISBNdb / Hardcover / Gutendex.
+ * Open Library stays skipped unless OPEN_LIBRARY_ENABLED=true.
  * A source timeout becomes [] — if any books exist, error is null.
  * Successful pages are cached 15 minutes by search:${q}:p${page} (memory/file).
  * HTTP is no-store so a CDN cannot serve one q's body for every q.

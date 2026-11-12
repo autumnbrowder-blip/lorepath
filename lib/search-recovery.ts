@@ -3,7 +3,11 @@ import {
   knownWorksMatchingQuery,
   type KnownWorkEditions,
 } from "@/lib/known-editions";
-import { getOpenLibraryBookByIsbn, searchOpenLibrary } from "@/lib/open-library";
+import {
+  getOpenLibraryBookByIsbn,
+  isOpenLibraryEnabled,
+  searchOpenLibrary,
+} from "@/lib/open-library";
 import { withTimeout } from "@/lib/provider-resilience";
 import { isExactTitleMatch, titleRelatesToQuery } from "@/lib/book-utils";
 import type { BookDetail, BookSummary } from "@/types/book";
@@ -27,6 +31,7 @@ function detailToSummary(detail: BookDetail): BookSummary {
 }
 
 async function softOlIsbn(isbn: string): Promise<BookSummary | null> {
+  if (!isOpenLibraryEnabled()) return null;
   try {
     const detail = await withTimeout(
       getOpenLibraryBookByIsbn(isbn),
@@ -40,6 +45,7 @@ async function softOlIsbn(isbn: string): Promise<BookSummary | null> {
 }
 
 async function softOlTitle(query: string): Promise<BookSummary[]> {
+  if (!isOpenLibraryEnabled()) return [];
   try {
     const page = await withTimeout(
       searchOpenLibrary(query, 1),

@@ -20,7 +20,7 @@ import {
   knownWorkCatalogSeed,
   type KnownWorkEditions,
 } from "@/lib/known-editions";
-import { fetchOpenLibrary } from "@/lib/open-library";
+import { fetchOpenLibrary, isOpenLibraryEnabled } from "@/lib/open-library";
 import { withTimeout } from "@/lib/provider-resilience";
 import type { BookSummary } from "@/types/book";
 
@@ -190,6 +190,7 @@ function pickBestEnglishHit(
 async function findEnglishViaOpenLibraryWorkThin(
   book: BookSummary
 ): Promise<BookSummary | null> {
+  if (!isOpenLibraryEnabled()) return null;
   if (!/^ol-/i.test(book.id)) return null;
   const workId = book.id.replace(/^ol-/i, "").trim();
   if (!/^OL\d+W$/i.test(workId)) return null;
@@ -266,7 +267,7 @@ async function resolveEnglishEdition(
   const tasks: Promise<BookSummary | null>[] = [
     findEnglishViaGoogle(original).catch(() => null),
   ];
-  if (/^ol-/i.test(original.id)) {
+  if (isOpenLibraryEnabled() && /^ol-/i.test(original.id)) {
     tasks.push(findEnglishViaOpenLibraryWorkThin(original).catch(() => null));
   }
 

@@ -21,6 +21,7 @@ import {
 import {
   getOpenLibraryBookByIsbn,
   getOpenLibraryBookByTitle,
+  isOpenLibraryEnabled,
 } from "@/lib/open-library";
 import type { BookSummary } from "@/types/book";
 
@@ -115,11 +116,13 @@ async function resolveByIsbn(isbn: string): Promise<BookSummary | null> {
     }
   }
 
-  try {
-    const ol = await getOpenLibraryBookByIsbn(isbn);
-    if (ol) return ol;
-  } catch {
-    // Soft-fail
+  if (isOpenLibraryEnabled()) {
+    try {
+      const ol = await getOpenLibraryBookByIsbn(isbn);
+      if (ol) return ol;
+    } catch {
+      // Soft-fail
+    }
   }
 
   return null;
@@ -131,20 +134,22 @@ async function resolveByTitleAuthor(
 ): Promise<BookSummary | null> {
   const searchAuthor = authorForSearch(author);
 
-  try {
-    const ol = await getOpenLibraryBookByTitle(
-      title,
-      searchAuthor && searchAuthor !== "Unknown author" ? [searchAuthor] : []
-    );
-    if (
-      ol &&
-      titlesLookAlike(title, ol.title) &&
-      authorsLookAlike(author, ol.authors)
-    ) {
-      return ol;
+  if (isOpenLibraryEnabled()) {
+    try {
+      const ol = await getOpenLibraryBookByTitle(
+        title,
+        searchAuthor && searchAuthor !== "Unknown author" ? [searchAuthor] : []
+      );
+      if (
+        ol &&
+        titlesLookAlike(title, ol.title) &&
+        authorsLookAlike(author, ol.authors)
+      ) {
+        return ol;
+      }
+    } catch {
+      // Soft-fail into searchBooks
     }
-  } catch {
-    // Soft-fail into searchBooks
   }
 
   const query = [title, searchAuthor !== "Unknown author" ? searchAuthor : ""]

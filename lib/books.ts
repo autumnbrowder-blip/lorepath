@@ -46,6 +46,7 @@ import {
   getOpenLibraryBookById,
   getOpenLibraryBookByIsbn,
   getOpenLibraryBookByTitle,
+  isOpenLibraryEnabled,
   isOpenLibraryId,
   searchOpenLibrary,
 } from "@/lib/open-library";
@@ -160,7 +161,7 @@ const OPTIONAL_SEARCH_TIMEOUT_MS = 2000;
 const ISBNDB_SEARCH_TIMEOUT_MS = 6000;
 /** One Hardcover search() — only on cache miss when OL is thin. */
 const HARDCOVER_SEARCH_TIMEOUT_MS = 4500;
-/** Open Library is required — search.json is often slower than optional catalogs. */
+/** Open Library search.json — unused while OPEN_LIBRARY_ENABLED is off. */
 const OPEN_LIBRARY_SEARCH_TIMEOUT_MS = 12000;
 /** Local books ILIKE removed — catalog search only. NYT is in-process cache. */
 const LOCAL_SEARCH_TIMEOUT_MS = 800;
@@ -357,8 +358,10 @@ function toSearchResult(page: CachedSearchPage): BookSearchResult {
 
 /**
  * Cached NYT first (no catalog HTTP, no public.books). Then fill remaining
- * slots with Open Library / ISBNdb / Google. Gutendex only for clear classics.
- * Hardcover is never called. One Google HTTP call per page max (cache + circuit).
+ * slots with Google / ISBNdb / Hardcover. Gutendex only for clear classics.
+ * Open Library stays skipped unless OPEN_LIBRARY_ENABLED=true (must remain
+ * off until data dumps or written permission). One Google HTTP call per
+ * page max (cache + circuit).
  */
 async function fetchSearchPageUncached(
   searchQuery: string,
@@ -393,7 +396,7 @@ async function fetchSearchPageUncached(
     (genreMode ||
       (pageNumber === 1 && isPublicDomainClassicQuery(searchQuery)));
   const includeGoogle = needExternal && hasGoogleBooksApiKey();
-  const includeOpenLibrary = needExternal;
+  const includeOpenLibrary = needExternal && isOpenLibraryEnabled();
   // One Google HTTP call per search page. Person names use inauthor;
   // title+author uses intitle+inauthor; multi-word titles use intitle.
   const googleQuery = genreMode
@@ -507,7 +510,10 @@ async function fetchSearchPageUncached(
       ...isbndbBooks,
       ...openLibraryBooks,
     ];
-    if (!hasQueriedAuthorHit(pool, parsedQuery.title, parsedQuery.author)) {
+    if (
+      includeOpenLibrary &&
+      !hasQueriedAuthorHit(pool, parsedQuery.title, parsedQuery.author)
+    ) {
       const [titleSettled, authorSettled] = await Promise.allSettled([
         withTimeout(
           searchOpenLibrary(parsedQuery.title, 1, searchOptions),
@@ -871,8 +877,9 @@ function isUsableCoreBook(book: BookDetail | null): book is BookDetail {
 
 /**
  * Core record only (title, authors, cover, description, year, id).
- * ol-* → Open Library first; everything else → Google first. Each catalog
- * gets its own 2s timeout + try/catch. Never throws.
+ * ol-* → Open Library first only when OPEN_LIBRARY_ENABLED=true; everything
+ * else → Google first. Each catalog gets its own 2s timeout + try/catch.
+ * Never throws.
  */
 async function loadCoreBook(
   bookId: string,
@@ -907,7 +914,7 @@ async function loadCoreBook(
       }
     };
 
-    if (isOpenLibraryId(bookId)) {
+    if (isOpenLibraryId(bookId) && isOpenLibraryEnabled()) {
       const primary = await trySource("openlibrary", () =>
         getOpenLibraryBookById(bookId, { timeoutMs: CORE_LOOKUP_TIMEOUT_MS })
       );
@@ -942,20 +949,23 @@ async function loadCoreBook(
         if (viaGoogleIsbn) return viaGoogleIsbn;
       }
 
-      const viaOlIsbn = await trySource("openlibrary", () =>
-        getOpenLibraryBookByIsbn(isbn)
-      );
-      if (viaOlIsbn) return viaOlIsbn;
+      if (isOpenLibraryEnabled()) {
+        const viaOlIsbn = await trySource("openlibrary", () =>
+          getOpenLibraryBookByIsbn(isbn)
+        );
+        if (viaOlIsbn) return viaOlIsbn;
+      }
     }
 
     if (searchHint) {
-      const viaHint = await trySource("openlibrary", () =>
-        resolveViaSearchHint(bookId, searchHint)
+      const viaHint = await trySource(
+        isOpenLibraryEnabled() ? "openlibrary" : "isbndb",
+        () => resolveViaSearchHint(bookId, searchHint)
       );
       if (viaHint) return viaHint;
     }
 
-    if (!isOpenLibraryId(bookId)) {
+    if (!isOpenLibraryId(bookId) && isOpenLibraryEnabled()) {
       const viaOl = await trySource("openlibrary", () =>
         resolveOpenLibraryFallback({ bookId, searchHint })
       );
@@ -1243,8 +1253,9 @@ function summaryToDetail(summary: BookSummary, id: string): BookDetail {
 }
 
 /**
- * Open Library is the primary reliable fallback when Google 429s or returns null.
- * Tries ISBN first, then title (+ author / search hint).
+ * Open Library fallback when Google 429s or returns null.
+ * Disabled unless OPEN_LIBRARY_ENABLED=true (must stay off until dumps
+ * or written permission). Tries ISBN first, then title (+ author / hint).
  */
 async function resolveOpenLibraryFallback(options: {
   bookId: string;
@@ -1253,6 +1264,7 @@ async function resolveOpenLibraryFallback(options: {
   authors?: string[];
   searchHint?: string;
 }): Promise<BookDetail | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const { bookId, isbn, title, authors = [], searchHint } = options;
 
   if (isbn) {
@@ -1328,7 +1340,9 @@ async function resolveIsbndbBook(bookId: string): Promise<BookDetail | null> {
       }
     }
 
-    const viaOl = await resolveOpenLibraryFallback({ bookId, isbn });
+    const viaOl = isOpenLibraryEnabled()
+      ? await resolveOpenLibraryFallback({ bookId, isbn })
+      : null;
     if (viaOl) return viaOl;
 
     const viaIsbndb = await fetchIsbndbByIsbn(isbn);
@@ -1342,11 +1356,13 @@ async function resolveIsbndbBook(bookId: string): Promise<BookDetail | null> {
     .trim();
   if (!slugQuery) return null;
 
-  const viaOl = await resolveOpenLibraryFallback({
-    bookId,
-    title: slugQuery,
-    searchHint: slugQuery,
-  });
+  const viaOl = isOpenLibraryEnabled()
+    ? await resolveOpenLibraryFallback({
+        bookId,
+        title: slugQuery,
+        searchHint: slugQuery,
+      })
+    : null;
   if (viaOl) return viaOl;
 
   const page = await searchIsbndb(slugQuery, 1);
@@ -1359,16 +1375,18 @@ async function resolveIsbndbBook(bookId: string): Promise<BookDetail | null> {
 async function resolveNytBook(bookId: string): Promise<BookDetail | null> {
   const isbn = isbnFromNytId(bookId);
   if (isbn) {
-    const viaOl = await resolveOpenLibraryFallback({ bookId, isbn });
+    const viaOl = isOpenLibraryEnabled()
+      ? await resolveOpenLibraryFallback({ bookId, isbn })
+      : null;
     if (viaOl) return viaOl;
   }
   return getNytBookById(bookId);
 }
 
 /**
- * When direct Google volume fetch fails, recover from Open Library using
- * the browse query. Never starts a Google search (quota).
- * ISBNdb is a last-resort detail fallback only.
+ * When direct Google volume fetch fails, recover from Open Library (if
+ * enabled) using the browse query. Never starts a Google search (quota).
+ * ISBNdb is the production fallback while Open Library stays off.
  */
 async function resolveViaSearchHint(
   bookId: string,
@@ -1377,11 +1395,13 @@ async function resolveViaSearchHint(
   const hint = searchHint.trim();
   if (!hint) return null;
 
-  const fromOl = await resolveOpenLibraryFallback({
-    bookId,
-    searchHint: hint,
-    title: hint,
-  });
+  const fromOl = isOpenLibraryEnabled()
+    ? await resolveOpenLibraryFallback({
+        bookId,
+        searchHint: hint,
+        title: hint,
+      })
+    : null;
   if (fromOl) return fromOl;
 
   // Last-resort ISBNdb detail fallback (throttled, soft-fail).

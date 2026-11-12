@@ -58,10 +58,30 @@ const FETCH_TIMEOUT_MS = 3000;
 /** Required by Open Library usage policy — set on every API request. */
 export const OPEN_LIBRARY_USER_AGENT = "LorePath (support@lorepath.net)";
 
+/**
+ * Open Library must stay disabled until we switch to their data dumps
+ * or get written permission. They contacted us: live search/cover API
+ * traffic from ~8 Netlify serverless egress IPs is against their policy;
+ * they do not want to be a production backend.
+ *
+ * Default OFF. Live HTTP to openlibrary.org / covers.openlibrary.org
+ * runs only when OPEN_LIBRARY_ENABLED=true.
+ */
+export function isOpenLibraryEnabled(): boolean {
+  return process.env.OPEN_LIBRARY_ENABLED === "true";
+}
+
 export async function fetchOpenLibrary(
   url: string,
   options?: { revalidate?: number; noStore?: boolean; timeoutMs?: number }
 ): Promise<Response> {
+  if (!isOpenLibraryEnabled()) {
+    return new Response(null, {
+      status: 503,
+      statusText: "Open Library API disabled",
+    });
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
@@ -87,7 +107,7 @@ export async function fetchOpenLibrary(
 }
 
 function openLibraryCoverUrl(coverId?: number): string | null {
-  if (!coverId) return null;
+  if (!isOpenLibraryEnabled() || !coverId) return null;
   return `https://covers.openlibrary.org/b/id/${coverId}-M.jpg`;
 }
 
@@ -161,6 +181,10 @@ export async function searchOpenLibrary(
   page = 1,
   options?: SearchBooksOptions
 ): Promise<OpenLibraryPageResult> {
+  if (!isOpenLibraryEnabled()) {
+    return { books: [], hasMore: false };
+  }
+
   try {
     const genreMode = isGenreSearchMode(options?.mode);
     const pageSize = genreMode ? GENRE_PAGE_SIZE : OPEN_LIBRARY_PAGE_SIZE;
@@ -240,6 +264,7 @@ async function fetchAuthorName(
   authorKey?: string,
   timeoutMs = 3000
 ): Promise<string | null> {
+  if (!isOpenLibraryEnabled()) return null;
   if (!authorKey) return null;
 
   const authorId = authorKey.split("/").pop();
@@ -300,6 +325,7 @@ function editionPageCount(data: OpenLibraryEditionRecord): number | null {
 export async function getOpenLibraryEditionIdByIsbn(
   isbn: string
 ): Promise<string | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const digits = isbn.replace(/\D/g, "");
   if (digits.length < 10) return null;
 
@@ -318,6 +344,7 @@ async function getOpenLibraryEditionById(
   editionId: string,
   options?: { timeoutMs?: number }
 ): Promise<BookDetail | null> {
+  if (!isOpenLibraryEnabled()) return null;
   try {
     const response = await fetchOpenLibrary(
       `https://openlibrary.org/books/${editionId}.json`,
@@ -391,6 +418,7 @@ export async function getOpenLibraryBookById(
   id: string,
   options?: { timeoutMs?: number }
 ): Promise<BookDetail | null> {
+  if (!isOpenLibraryEnabled()) return null;
   try {
     const olid = openLibraryOlid(id);
     if (isOpenLibraryEditionOlid(olid)) {
@@ -470,6 +498,7 @@ export async function getOpenLibraryWorkBlurb(
   coverUrl: string | null;
   publishedYear: number | null;
 } | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const workId = id.startsWith(OPEN_LIBRARY_ID_PREFIX)
     ? id.slice(OPEN_LIBRARY_ID_PREFIX.length)
     : id;
@@ -504,6 +533,7 @@ export async function getOpenLibraryWorkBlurb(
 export async function getOpenLibraryBookByIsbn(
   isbn: string
 ): Promise<BookDetail | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const digits = isbn.replace(/\D/g, "");
   if (digits.length < 10) return null;
 
@@ -555,6 +585,7 @@ export async function getOpenLibraryBookByTitle(
   title: string,
   authors: string[] = []
 ): Promise<BookDetail | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const trimmed = title.trim();
   if (!trimmed) return null;
 

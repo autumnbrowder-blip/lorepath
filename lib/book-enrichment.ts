@@ -23,7 +23,7 @@ import {
 } from "@/lib/known-editions";
 import { toDisplayText } from "@/lib/book-normalize";
 import { fetchIsbndbByIsbn, hasIsbndbApiKey } from "@/lib/isbndb";
-import { fetchOpenLibrary } from "@/lib/open-library";
+import { fetchOpenLibrary, isOpenLibraryEnabled } from "@/lib/open-library";
 import type { BookDetail } from "@/types/book";
 
 /** `jscmd=data` returns objects where other OL endpoints return plain strings. */
@@ -161,7 +161,7 @@ export function mergeBookDetails(
 }
 
 function coverFromId(coverId?: number): string | null {
-  if (!coverId) return null;
+  if (!isOpenLibraryEnabled() || !coverId) return null;
   return `https://covers.openlibrary.org/b/id/${coverId}-M.jpg`;
 }
 
@@ -189,6 +189,7 @@ function parseIsbnEntry(
 export async function fetchOpenLibraryByIsbn(
   isbn: string
 ): Promise<Partial<BookDetail> | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const digits = isbn.replace(/\D/g, "");
   if (!digits) return null;
 
@@ -210,6 +211,7 @@ export async function fetchOpenLibraryByTitleAuthor(
   title: string,
   authors: string[]
 ): Promise<Partial<BookDetail> | null> {
+  if (!isOpenLibraryEnabled()) return null;
   if (!title || authors.length === 0) return null;
 
   const params = new URLSearchParams({
@@ -257,6 +259,7 @@ export async function fetchOpenLibraryByTitleAuthor(
 export async function fetchOpenLibraryEditionForWork(
   workId: string
 ): Promise<Partial<BookDetail> | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const response = await fetchOpenLibrary(
     `https://openlibrary.org/works/${workId}/editions.json?limit=40`,
     { revalidate: 3600 }
@@ -334,6 +337,7 @@ export async function fetchOpenLibraryWorkEditions(
   workId: string,
   options?: { minYear?: number | null; title?: string }
 ): Promise<OpenLibraryWorkEditionSummary | null> {
+  if (!isOpenLibraryEnabled()) return null;
   const id = workId.replace(/^ol-/i, "").trim();
   if (!/^OL\d+W$/i.test(id)) return null;
 
@@ -537,7 +541,10 @@ export async function enrichKnownEditionMetadata(
       continue;
     }
     const fromIsbndb = await softIsbndbIsbn(isbn);
-    lookups.push(fromIsbndb ?? (await fetchOpenLibraryByIsbn(isbn)));
+    lookups.push(
+      fromIsbndb ??
+        (isOpenLibraryEnabled() ? await fetchOpenLibraryByIsbn(isbn) : null)
+    );
   }
 
   for (const hit of lookups) {
@@ -598,18 +605,22 @@ export async function enrichBookDetail(book: BookDetail): Promise<BookDetail> {
     return applyKnownWorkFields({ ...enriched, id: book.id });
   }
 
-  if (enriched.isbn) {
+  if (isOpenLibraryEnabled() && enriched.isbn) {
     const byIsbn = await fetchOpenLibraryByIsbn(enriched.isbn);
     if (byIsbn) enriched = mergeBookDetails(enriched, byIsbn);
   }
 
-  if (book.source === "openlibrary" && isSparseBookDetail(enriched)) {
+  if (
+    isOpenLibraryEnabled() &&
+    book.source === "openlibrary" &&
+    isSparseBookDetail(enriched)
+  ) {
     const workId = book.id.replace(/^ol-/, "");
     const edition = await fetchOpenLibraryEditionForWork(workId);
     if (edition) enriched = mergeBookDetails(enriched, edition);
   }
 
-  if (isSparseBookDetail(enriched)) {
+  if (isOpenLibraryEnabled() && isSparseBookDetail(enriched)) {
     const byTitleAuthor = await fetchOpenLibraryByTitleAuthor(
       book.title,
       book.authors
@@ -617,7 +628,7 @@ export async function enrichBookDetail(book: BookDetail): Promise<BookDetail> {
     if (byTitleAuthor) enriched = mergeBookDetails(enriched, byTitleAuthor);
   }
 
-  if (enriched.isbn && isSparseBookDetail(enriched)) {
+  if (isOpenLibraryEnabled() && enriched.isbn && isSparseBookDetail(enriched)) {
     const byIsbn = await fetchOpenLibraryByIsbn(enriched.isbn);
     if (byIsbn) enriched = mergeBookDetails(enriched, byIsbn);
   }
@@ -625,7 +636,7 @@ export async function enrichBookDetail(book: BookDetail): Promise<BookDetail> {
   // Re-assert known original + latest years after other merges.
   enriched = await enrichKnownEditionMetadata(enriched);
 
-  // Hardcover is off unless HARDCOVER_ENABLED=true; Google/OL fill covers
-  // and descriptions. This enricher must not wait on Hardcover.
+  // Hardcover is off unless HARDCOVER_ENABLED=true. Open Library stays off
+  // unless OPEN_LIBRARY_ENABLED=true. This enricher must not wait on either.
   return { ...enriched, id: book.id };
 }
