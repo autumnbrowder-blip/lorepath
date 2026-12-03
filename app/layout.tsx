@@ -1,37 +1,18 @@
 import type { Metadata, Viewport } from "next";
-import { Cinzel, Cinzel_Decorative, Cormorant_Garamond, Italianno } from "next/font/google";
 import { AnalyticsProvider } from "@/components/AnalyticsProvider";
 import { BackToTop } from "@/components/BackToTop";
 import { Navbar } from "@/components/Navbar";
 import { PageViewTracker } from "@/components/PageViewTracker";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ScrollParallax } from "@/components/theme/ScrollParallax";
+import {
+  cinzel,
+  cinzelDecorative,
+  cormorant,
+  italianno,
+  localFontFaceCss,
+} from "@/lib/fonts";
 import "./globals.css";
-
-const italianno = Italianno({
-  subsets: ["latin"],
-  weight: "400",
-  variable: "--font-wordmark",
-});
-
-const cormorant = Cormorant_Garamond({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  style: ["normal", "italic"],
-  variable: "--font-heading",
-});
-
-const cinzel = Cinzel({
-  subsets: ["latin"],
-  weight: "400",
-  variable: "--font-label",
-});
-
-const cinzelDecorative = Cinzel_Decorative({
-  subsets: ["latin"],
-  weight: ["400", "700"],
-  variable: "--font-logo",
-});
 
 export const metadata: Metadata = {
   title: "LorePath",
@@ -58,6 +39,7 @@ export default function RootLayout({
       <body
         className={`${italianno.variable} ${cormorant.variable} ${cinzel.variable} ${cinzelDecorative.variable} min-h-screen bg-background font-heading font-normal text-foreground antialiased selection:bg-accent/30`}
       >
+        <style dangerouslySetInnerHTML={{ __html: localFontFaceCss() }} />
         <ThemeProvider>
           <AnalyticsProvider>
             <PageViewTracker />

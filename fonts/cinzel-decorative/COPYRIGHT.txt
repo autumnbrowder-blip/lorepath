@@ -1,0 +1,6 @@
+Copyright © 2012 Natanael Gama (info@ndiscovered.com), with Reserved Font Name 'Cinzel'
+
+The OFL.txt copyright line in this directory reads: "Copyright (c) 2012 Natanael Gama (info@ndiscovered.com), with Reserved Font Name 'Cinzel'".
+
+SIL Open Font License, Version 1.1. The full license is OFL.txt in this directory.
+These files were not subset or renamed, so the reserved name is unchanged.
