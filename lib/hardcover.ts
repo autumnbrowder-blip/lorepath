@@ -13,9 +13,9 @@ import {
 import type { BookDetail, BookSummary } from "@/types/book";
 
 /**
- * Hardcover.app — opt-in detail enricher. Default OFF.
- * Live HTTP to api.hardcover.app runs only when HARDCOVER_ENABLED=true
- * (and a token is set). Search / Load More / browse must never call this.
+ * Hardcover.app — discontinued. HTTP is hard-off.
+ * HARDCOVER_API_TOKEN and HARDCOVER_ENABLED cannot re-enable HTTP.
+ * Search / Load More / browse must never call this.
  */
 export const HARDCOVER_ENABLED_ENV = "HARDCOVER_ENABLED";
 export const HARDCOVER_API_TOKEN_ENV = "HARDCOVER_API_TOKEN";
@@ -102,6 +102,11 @@ const TITLE_QUERY = `query HardcoverByTitle($query: String!) {
 
 let quotaDay = "";
 let quotaCount = 0;
+
+/** Runtime hard-off. A boolean return keeps the old body type-checked and unexecuted. */
+function hardcoverHttpDiscontinued(): boolean {
+  return true;
+}
 
 const memoryCache = new Map<string, HardcoverCacheRecord>();
 const inFlight = new Map<string, Promise<HardcoverCacheRecord | null>>();
@@ -383,14 +388,17 @@ type GraphqlResult =
   | { kind: "miss" };
 
 /**
- * The only live HTTP to api.hardcover.app. Never used by searchHardcover.
- * Increments the UTC daily counter before fetch; at 4500 returns quota without HTTP.
+ * Discontinued. Returns miss before token checks or HTTP.
+ * Never used by searchHardcover.
  */
-async function fetchHardcoverGraphql(
+export async function fetchHardcoverGraphql(
   query: string,
   variables: Record<string, unknown>,
   slug: string
 ): Promise<GraphqlResult> {
+  // Hardcover is discontinued; token and HARDCOVER_ENABLED cannot re-enable HTTP.
+  if (hardcoverHttpDiscontinued()) return { kind: "miss" };
+
   // HARDCOVER_ENABLED must be exactly "true" or this never talks to Hardcover.
   if (process.env.HARDCOVER_ENABLED !== "true") return { kind: "miss" };
   const trimmedSlug = slug.trim();
@@ -682,6 +690,9 @@ async function lookupAndCache(
  * Hardcover wins tags (max 5) and fills empty cover/description only.
  */
 export async function enrichFromHardcover(book: BookDetail): Promise<BookDetail> {
+  // Hardcover is discontinued; token and HARDCOVER_ENABLED cannot re-enable HTTP.
+  if (hardcoverHttpDiscontinued()) return book;
+
   try {
     if (process.env.HARDCOVER_ENABLED !== "true") return book;
     if (!book.title?.trim()) return book;
@@ -777,13 +788,22 @@ function hardcoverToSummary(
 }
 
 /**
- * One GraphQL search() per user search. Server-only. Never writes public.books.
- * Cached 15 minutes by normalized query + page. 429 skips Hardcover for 15 minutes.
+ * Discontinued. Returns an empty page before any HTTP.
+ * Server-only. Never writes public.books.
  */
 export async function searchHardcover(
   query?: string,
   page = 1
 ): Promise<HardcoverPageResult> {
+  // Hardcover is discontinued; token and HARDCOVER_ENABLED cannot re-enable HTTP.
+  if (hardcoverHttpDiscontinued()) {
+    return {
+      books: [],
+      hasMore: false,
+      error: { reason: "http_error", message: "Hardcover discontinued." },
+    };
+  }
+
   const trimmed = (query ?? "").trim().slice(0, 150);
   if (!trimmed) {
     return { books: [], hasMore: false, error: { reason: "empty_query" } };
