@@ -26,7 +26,12 @@ import {
   withTimeout,
   withTimeoutFallback,
 } from "@/lib/provider-resilience";
-import { getCommunityRatings, getUserRatingForBook } from "@/lib/ratings";
+import {
+  getCommunityRatings,
+  getUserRatingForBook,
+  unavailableCommunityRatings,
+  type CommunityRatingsSummary,
+} from "@/lib/ratings";
 import { getUserPreferences } from "@/lib/preferences";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getCachedUser } from "@/lib/supabase/server";
@@ -187,23 +192,25 @@ type ViewerState = {
   user: User | null;
   userPreferences: ContentRating | null;
   userRating: ContentRating | null;
-  communityRatings: { averages: ContentRating | null; count: number };
+  communityRatings: CommunityRatingsSummary;
 };
 
 const ANONYMOUS_VIEWER: ViewerState = {
   user: null,
   userPreferences: null,
   userRating: null,
-  communityRatings: { averages: null, count: 0 },
+  communityRatings: unavailableCommunityRatings(),
 };
 
 /**
  * Viewer extras are optional: a Supabase hiccup must degrade to the
  * logged-out view rather than replace the whole tome with an error page.
  *
- * Signed-out: auth cookie check only — never ratings / preferences / profiles.
- * Signed-in: one ratings .eq('book_id') (community) + one .eq('rated_by')
- * (this reader) + one preferences .eq('user_id').
+ * Signed-out: public community aggregates only (per-category averages and
+ * contributor count). Never preferences, profiles, personal ratings, or
+ * rated_by.
+ * Signed-in: rating_public_aggregates (community) + one own-row
+ * .eq('rated_by') + one preferences .eq('user_id').
  */
 async function loadViewerState(
   bookExternalId: string,
@@ -217,7 +224,13 @@ async function loadViewerState(
     const user = await getCachedUser();
 
     if (!user) {
-      return ANONYMOUS_VIEWER;
+      const communityRatings = await getCommunityRatings(bookExternalId, isbn);
+      return {
+        user: null,
+        userPreferences: null,
+        userRating: null,
+        communityRatings,
+      };
     }
 
     const [preferences, rating, community] = await Promise.allSettled([
@@ -242,7 +255,7 @@ async function loadViewerState(
       communityRatings:
         community.status === "fulfilled"
           ? community.value
-          : { averages: null, count: 0 },
+          : unavailableCommunityRatings(),
     };
   } catch (error) {
     console.error("[books/[id]] viewer state failed:", {
@@ -369,8 +382,9 @@ export default async function BookDetailPage({
     currentBookId: id,
   });
 
+  const viewerStatePromise = loadViewerState(id, book.isbn);
   const [viewerSettled, latestSettled] = await Promise.allSettled([
-    withTimeout(loadViewerState(id, book.isbn), 2000, "page-viewer-state"),
+    withTimeout(viewerStatePromise, 2000, "page-viewer-state"),
     cachedDistinct
       ? Promise.resolve(cachedDistinct)
       : withTimeoutFallback(
@@ -396,7 +410,7 @@ export default async function BookDetailPage({
         ),
   ]);
 
-  const viewer =
+  let viewer =
     viewerSettled.status === "fulfilled" ? viewerSettled.value : ANONYMOUS_VIEWER;
   const latestEdition =
     latestSettled.status === "fulfilled" ? latestSettled.value : cachedDistinct;
@@ -409,6 +423,12 @@ export default async function BookDetailPage({
           ? viewerSettled.reason.message
           : String(viewerSettled.reason),
     });
+    // The timeout rejects the race only. A signed-out load still running
+    // can return public aggregates; do not adopt a late signed-in viewer.
+    const settled = await viewerStatePromise;
+    if (!settled.user) {
+      viewer = settled;
+    }
   }
 
   const communityRatings = viewer.communityRatings;

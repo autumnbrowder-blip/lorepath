@@ -395,13 +395,18 @@ create policy "Users can update own profile"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
--- books & ratings: public read
+-- books: public read. ratings: production write containment.
+-- ratings_public_read_unresolved is an unresolved privacy exposure.
+-- supabase/proposed/20261204_ratings_close_public_read.sql removes it
+-- after rating_public_aggregates is the live read path.
 create policy "Books are viewable by everyone"
   on public.books for select
   using (true);
 
-create policy "Ratings are viewable by everyone"
-  on public.ratings for select
+create policy ratings_public_read_unresolved
+  on public.ratings
+  for select
+  to anon, authenticated
   using (true);
 
 create policy "Authenticated users can insert books"
@@ -412,14 +417,24 @@ create policy "Authenticated users can update books"
   on public.books for update
   using (auth.role() = 'authenticated');
 
-create policy "Users can insert own ratings"
-  on public.ratings for insert
+create policy ratings_insert_own
+  on public.ratings
+  for insert
+  to authenticated
   with check (auth.uid() = rated_by);
 
-create policy "Users can update own ratings"
-  on public.ratings for update
+create policy ratings_update_own
+  on public.ratings
+  for update
+  to authenticated
   using (auth.uid() = rated_by)
   with check (auth.uid() = rated_by);
+
+create policy ratings_delete_own
+  on public.ratings
+  for delete
+  to authenticated
+  using (auth.uid() = rated_by);
 
 -- user_preferences: users manage own
 create policy "Users can view own preferences"
@@ -448,6 +463,11 @@ grant select on table public.books to anon;
 
 grant select, insert, update, delete on table public.ratings to authenticated;
 grant select on table public.ratings to anon;
+revoke insert, update, delete, truncate, trigger, references
+  on table public.ratings from anon;
+revoke insert, update, delete, truncate, trigger, references
+  on table public.ratings from public;
+revoke truncate on table public.ratings from authenticated;
 
 grant select, insert, update, delete on table public.user_preferences to authenticated;
 grant select on table public.user_preferences to anon;

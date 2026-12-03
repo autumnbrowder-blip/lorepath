@@ -9,7 +9,12 @@ import {
 } from "@/lib/onboarding";
 import { getFirstRatingSuggestions } from "@/lib/onboarding-suggestions";
 import { getUserPreferences } from "@/lib/preferences";
-import { getCommunityRatings, getUserRatedBooks } from "@/lib/ratings";
+import {
+  getCommunityRatings,
+  getUserRatedBooks,
+  matchScoreAverages,
+  type CommunityAggregateStatus,
+} from "@/lib/ratings";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getCachedUser } from "@/lib/supabase/server";
 import type { Metadata } from "next";
@@ -60,6 +65,7 @@ export default async function FirstRatingPage({
 
   let ratedBookTitle: string | null = null;
   let matchScore: number | null = null;
+  let communityStatus: CommunityAggregateStatus | null = null;
 
   if (ratedBookId) {
     try {
@@ -68,19 +74,14 @@ export default async function FirstRatingPage({
         getCommunityRatings(ratedBookId),
       ]);
       ratedBookTitle = book?.title?.trim() || null;
+      communityStatus = community.status;
+      const publicAverages = matchScoreAverages(community);
 
-      if (
-        preferences &&
-        community.count > 0 &&
-        community.averages !== null
-      ) {
-        matchScore = calculateMatchScore(
-          community.averages,
-          preferences
-        ).score;
+      if (preferences && publicAverages) {
+        matchScore = calculateMatchScore(publicAverages, preferences).score;
       }
     } catch {
-      // Soft-fail — success UI still works without title/score.
+      communityStatus = "unavailable";
     }
   }
 
@@ -124,6 +125,7 @@ export default async function FirstRatingPage({
       ratedBookId={ratedBookId}
       ratedBookTitle={ratedBookTitle}
       matchScore={matchScore}
+      communityStatus={communityStatus}
     />
   );
 }

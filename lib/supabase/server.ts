@@ -331,6 +331,32 @@ export type ServiceRoleClientResult =
   | { error: string };
 
 /**
+ * PostgREST client for public reads as the anon role.
+ * RLS still applies. Community ratings are read through
+ * rating_public_aggregates, not by selecting public.ratings rows.
+ * Do not use this for writes or for a viewer's private rows.
+ */
+export function createPublicReadClient(): ServiceRoleClientResult {
+  const env = getSupabaseEnv();
+  if (!env) {
+    return { error: "Supabase is not configured." };
+  }
+
+  const supabase = createSupabaseClient(env.url, env.anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+    global: {
+      fetch: noStoreFetch,
+    },
+  });
+
+  return { supabase };
+}
+
+/**
  * Server-only Supabase client that bypasses RLS (service_role).
  * Use ONLY after verifying the user JWT, and ALWAYS stamp user_id / rated_by
  * from the verified user.id — never from the request body.

@@ -3,7 +3,10 @@ import {
   getMatchLabel,
   getMatchStyle,
 } from "@/lib/match-score";
-import type { CommunityRatingsSummary } from "@/lib/ratings";
+import {
+  matchScoreAverages,
+  type CommunityRatingsSummary,
+} from "@/lib/community-ratings";
 import type { ContentRating } from "@/types";
 import { Target } from "lucide-react";
 import { CodexBoxOrnament } from "@/components/preferences/CodexBoxOrnament";
@@ -53,19 +56,28 @@ export function MatchScore({
     );
   }
 
-  const hasCommunityData =
-    communityRatings.count > 0 && communityRatings.averages !== null;
+  const publicAverages = matchScoreAverages(communityRatings);
 
-  if (!hasCommunityData) {
+  if (!publicAverages) {
+    const message =
+      communityRatings.status === "empty"
+        ? "No community marks yet. Be the first to rate the content of this book."
+        : communityRatings.status === "suppressed"
+          ? "A Match Score appears after three readers have marked this book."
+          : communityRatings.status === "partial"
+            ? "A Match Score needs a public average in every category."
+            : "Community marks could not be loaded.";
     return (
       <MatchScoreShell>
         <p className="font-heading text-xs leading-relaxed nav-dragon-gold">
-          No community marks yet — be the first to inscribe this tome.
+          {message}
         </p>
-        <p className="font-heading text-xs leading-relaxed text-[#e2c06a]/85">
-          Match Scores appear once a book has community marks and you’ve set
-          your preferences.
-        </p>
+        {communityRatings.status === "empty" ? (
+          <p className="font-heading text-xs leading-relaxed text-[#e2c06a]/85">
+            A Match Score appears after readers have marked the book and you
+            have set your preferences.
+          </p>
+        ) : null}
       </MatchScoreShell>
     );
   }
@@ -81,7 +93,7 @@ export function MatchScore({
   }
 
   const { score, breakdown } = calculateMatchScore(
-    communityRatings.averages!,
+    publicAverages,
     userPreferences
   );
   const label = getMatchLabel(score);

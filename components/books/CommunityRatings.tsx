@@ -5,7 +5,7 @@ import {
   PREFERENCE_CATEGORIES,
   RATING_CATEGORIES,
 } from "@/lib/rating-categories";
-import type { CommunityRatingsSummary } from "@/lib/ratings";
+import type { CommunityRatingsSummary } from "@/lib/community-ratings";
 
 type CommunityRatingsProps = {
   data: CommunityRatingsSummary;
@@ -87,11 +87,14 @@ function RatingBar({
 }
 
 export function CommunityRatings({ data }: CommunityRatingsProps) {
-  const { averages, count } = data;
-  const hasRatings = count > 0 && averages !== null;
+  const { categories, count, status } = data;
+  const showBars = status === "ready" || status === "partial";
+  const showCount =
+    status === "ready" || status === "partial" || status === "suppressed";
 
   return (
     <section
+      id="community-ratings"
       aria-labelledby="community-ratings-heading"
       className="ornate-plaque preference-codex-box animate-fade-in-up relative flex h-auto flex-col self-start"
       style={{ animationDelay: "100ms" }}
@@ -109,41 +112,53 @@ export function CommunityRatings({ data }: CommunityRatingsProps) {
             Marks of the Realm
           </h2>
           <p className="font-heading text-sm nav-dragon-gold">
-            {hasRatings ? (
+            {showCount ? (
               <span className="inline-flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5 text-accent" />
-                {count} rating{count !== 1 ? "s" : ""} across categories
+                {count} {count === 1 ? "reader has" : "readers have"} marked
+                this book
               </span>
+            ) : status === "unavailable" ? (
+              "Community marks could not be loaded."
             ) : (
-              "Marks left by readers of this tome"
+              "No community marks yet."
             )}
           </p>
         </div>
       </div>
 
       <div className="relative z-[3] px-0.5">
-        {!hasRatings && (
+        {status === "empty" ? (
           <div className="mb-2 codex-inset border-dashed px-2.5 py-2">
             <p className="font-heading text-sm leading-snug nav-dragon-gold">
-              No community marks yet — be the first to inscribe this tome.
+              Be the first to rate the content of this book.
             </p>
           </div>
-        )}
+        ) : null}
+        {status === "suppressed" ? (
+          <div className="mb-2 codex-inset border-dashed px-2.5 py-2">
+            <p className="font-heading text-sm leading-snug nav-dragon-gold">
+              Averages appear after three readers have marked this book.
+            </p>
+          </div>
+        ) : null}
 
-        <div className="space-y-1.5">
-          {RATING_CATEGORIES.map((category, index) => {
-            const preference = preferenceFor(category.key);
-            return (
-              <RatingBar
-                key={category.key}
-                categoryKey={category.key}
-                label={preference?.label ?? category.label}
-                value={hasRatings ? averages[category.key] : null}
-                index={index}
-              />
-            );
-          })}
-        </div>
+        {showBars ? (
+          <div className="space-y-1.5">
+            {RATING_CATEGORIES.map((category, index) => {
+              const preference = preferenceFor(category.key);
+              return (
+                <RatingBar
+                  key={category.key}
+                  categoryKey={category.key}
+                  label={preference?.label ?? category.label}
+                  value={categories?.[category.key] ?? null}
+                  index={index}
+                />
+              );
+            })}
+          </div>
+        ) : null}
       </div>
     </section>
   );

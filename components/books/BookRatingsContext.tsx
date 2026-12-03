@@ -1,6 +1,6 @@
 "use client";
 
-import type { CommunityRatingsSummary } from "@/lib/ratings";
+import type { CommunityRatingsSummary } from "@/lib/community-ratings";
 import {
   createContext,
   useCallback,
@@ -21,8 +21,10 @@ const BookRatingsContext = createContext<BookRatingsContextValue | null>(null);
 
 function ratingsSignature(data: CommunityRatingsSummary): string {
   return JSON.stringify({
+    status: data.status,
     count: data.count,
     averages: data.averages,
+    categories: data.categories,
   });
 }
 
@@ -47,12 +49,11 @@ export function BookRatingsProvider({
         return prev;
       }
 
-      // Don't clobber a fresher client update (from POST) with an empty SSR
-      // payload if revalidation briefly races ahead of a readable SELECT.
+      // A failed load must not replace a summary that already rendered.
+      // A confirmed empty result may replace an older summary.
       if (
-        initialCommunityRatings.count === 0 &&
-        initialCommunityRatings.averages == null &&
-        prev.count > 0
+        initialCommunityRatings.status === "unavailable" &&
+        prev.status !== "unavailable"
       ) {
         return prev;
       }

@@ -2,6 +2,7 @@ import {
   getCommunityRatings,
   getUserRatingForBook,
   submitUserRating,
+  unavailableCommunityRatings,
   type CommunityRatingsSummary,
   type RatingBookCatalogHint,
 } from "@/lib/ratings";
@@ -137,10 +138,13 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: bookExternalId } = await params;
-  const empty = { averages: null, count: 0, userRating: null as ContentRating | null };
+  const unavailable = {
+    ...unavailableCommunityRatings(),
+    userRating: null as ContentRating | null,
+  };
 
   if (!isSupabaseConfigured()) {
-    return NextResponse.json(empty, {
+    return NextResponse.json(unavailable, {
       headers: { "Cache-Control": "no-store" },
     });
   }
@@ -150,14 +154,21 @@ export async function GET(
   const mightHaveSession =
     Boolean(accessToken) || /auth-token/i.test(cookieHeader);
 
-  // Signed-out: do not hit ratings at all.
-  if (!mightHaveSession) {
-    return NextResponse.json(empty, {
-      headers: { "Cache-Control": "no-store" },
-    });
-  }
-
   try {
+    const communityPromise = withTimeout(
+      getCommunityRatings(bookExternalId),
+      2500,
+      "ratings-get-community"
+    );
+
+    if (!mightHaveSession) {
+      const communityRatings = await communityPromise;
+      return NextResponse.json(
+        { ...communityRatings, userRating: null },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     const session = await withTimeout(
       createAuthenticatedClient({
         accessToken,
@@ -166,17 +177,15 @@ export async function GET(
       "ratings-get-auth"
     );
     if ("error" in session) {
-      return NextResponse.json(empty, {
-        headers: { "Cache-Control": "no-store" },
-      });
+      const communityRatings = await communityPromise;
+      return NextResponse.json(
+        { ...communityRatings, userRating: null },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     const [communityRatings, userRating] = await Promise.all([
-      withTimeout(
-        getCommunityRatings(bookExternalId),
-        2500,
-        "ratings-get-community"
-      ),
+      communityPromise,
       withTimeout(
         getUserRatingForBook(bookExternalId, session.user.id),
         2000,
@@ -192,8 +201,7 @@ export async function GET(
     );
   } catch (error) {
     console.error("[api/books/ratings GET] failed:", error);
-    // Never map 57014 to a retryable 500 — clients must not re-hit the same scan.
-    return NextResponse.json(empty, {
+    return NextResponse.json(unavailable, {
       status: 200,
       headers: { "Cache-Control": "no-store" },
     });

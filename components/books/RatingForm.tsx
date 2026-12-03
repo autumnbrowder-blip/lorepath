@@ -9,7 +9,7 @@ import {
   PREFERENCE_CATEGORIES,
   RATING_CATEGORIES,
 } from "@/lib/rating-categories";
-import type { CommunityRatingsSummary } from "@/lib/ratings";
+import type { CommunityRatingsSummary } from "@/lib/community-ratings";
 import { rememberJustRatedIdentity } from "@/lib/user-rated-identity";
 import { createClient, fetchWithAuthRetry } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -300,13 +300,14 @@ export function RatingForm({
           : submitted
       );
 
-      if (data.communityRatings) {
+      if (
+        data.communityRatings?.status === "empty" ||
+        data.communityRatings?.status === "suppressed" ||
+        data.communityRatings?.status === "partial" ||
+        data.communityRatings?.status === "ready" ||
+        data.communityRatings?.status === "unavailable"
+      ) {
         applyCommunityRatings(data.communityRatings);
-      } else if (typeof data.count === "number") {
-        applyCommunityRatings({
-          averages: data.averages ?? null,
-          count: data.count,
-        });
       }
 
       // Let browse cards show Inscribed immediately after return (same tab).

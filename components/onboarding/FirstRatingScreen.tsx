@@ -5,6 +5,7 @@ import { MatchScorePercent } from "@/components/books/MatchScorePercent";
 import { FantasyPageShell } from "@/components/theme/FantasyPageShell";
 import { finalizeSearchBooks } from "@/lib/search-finalize";
 import { rankSearchResults } from "@/lib/book-utils";
+import type { CommunityAggregateStatus } from "@/lib/community-ratings";
 import type { BookSummary } from "@/types/book";
 import {
   AlertCircle,
@@ -29,8 +30,9 @@ type FirstRatingScreenProps = {
   justRated: boolean;
   ratedBookId: string | null;
   ratedBookTitle: string | null;
-  /** Match score % for the just-rated book when community data exists. */
+  /** Match score % only when every public category average is present. */
   matchScore: number | null;
+  communityStatus?: CommunityAggregateStatus | null;
 };
 
 function bookHref(bookId: string, searchQuery?: string) {
@@ -132,6 +134,7 @@ export function FirstRatingScreen({
   ratedBookId,
   ratedBookTitle,
   matchScore,
+  communityStatus = null,
 }: FirstRatingScreenProps) {
   const router = useRouter();
   const [celebrate, setCelebrate] = useState(justRated);
@@ -231,9 +234,15 @@ export function FirstRatingScreen({
                 />
               ) : (
                 <p className="font-heading text-[15px] font-medium leading-relaxed text-[#2a1a0c]">
-                  No community marks yet beyond your own — Match Scores appear
-                  once a book has community marks and you’ve set your
-                  preferences.
+                  {communityStatus === "empty"
+                    ? "No community marks yet. A Match Score appears after readers have marked this book and you have set your preferences."
+                    : communityStatus === "suppressed"
+                      ? "A Match Score appears after three readers have marked this book."
+                      : communityStatus === "partial"
+                        ? "A Match Score needs a public average in every category."
+                        : communityStatus === "ready"
+                          ? "Set your preferences to reveal your Match Score for this book."
+                          : "Community marks could not be loaded."}
                 </p>
               )}
             </div>

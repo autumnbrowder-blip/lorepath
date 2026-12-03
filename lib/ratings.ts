@@ -1,8 +1,16 @@
+import {
+  communityFromRpcResult,
+  resolutionFromBookLookup,
+  unavailableCommunityRatings,
+  type CommunityRatingsSummary,
+} from "@/lib/community-ratings";
 import { DEFAULT_AVATAR_KEY } from "@/lib/avatars";
 import {
+  bookIsbnKey,
   ensureBookRow,
   findBookIdBySlugOrIsbn,
   isBooksRestDisabled,
+  isbnLookupCandidates,
   sourceFromBookSlug,
 } from "@/lib/book-cache";
 import { getBookById } from "@/lib/books";
@@ -19,6 +27,7 @@ import {
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   createJwtPostgrestClient,
+  createPublicReadClient,
   createServiceRoleClient,
   getTrustedUserDataClient,
   getVerifiedUser,
@@ -62,18 +71,16 @@ const FK_HINT =
 const ROMANCE_HINT =
   "Your database is missing the romance column on ratings. Run supabase/migrations/20260716_add_romance_category.sql (or 20260716_fix_ratings_production.sql) in the Supabase SQL Editor, then try again.";
 
-export type CommunityRatingsSummary = {
-  averages: ContentRating | null;
-  count: number;
-};
-
-function averageCategory(
-  ratings: ContentRating[],
-  key: keyof ContentRating
-): number {
-  const sum = ratings.reduce((total, rating) => total + rating[key], 0);
-  return Math.round((sum / ratings.length) * 10) / 10;
-}
+export type {
+  CategoryAverages,
+  CommunityAggregateStatus,
+  CommunityRatingsSummary,
+} from "@/lib/community-ratings";
+export {
+  emptyCommunityRatings,
+  matchScoreAverages,
+  unavailableCommunityRatings,
+} from "@/lib/community-ratings";
 
 function clampRating(value: unknown, fallback: number): number {
   if (typeof value !== "number" || Number.isNaN(value)) return fallback;
@@ -173,102 +180,67 @@ async function fetchUserRatingRow(
   return { data: normalizeUserRating(full.data), error: null };
 }
 
-async function fetchAllRatingsForBook(
-  supabase: SupabaseClient,
-  bookDbId: string,
-  signal?: AbortSignal
-): Promise<{ data: ContentRating[]; error: string | null }> {
-  // Community averages for one book — rating columns only.
-  // Assumes index ratings(book_id). Never scan the full ratings table.
-  if (isColumnMarkedMissing("ratings", "romance")) {
-    let legacyQuery = supabase
-      .from("ratings")
-      .select(LEGACY_RATING_SELECT)
-      .eq("book_id", bookDbId);
-    if (signal) legacyQuery = legacyQuery.abortSignal(signal);
-    const legacy = await legacyQuery;
-
-    if (legacy.error) {
-      return { data: [], error: legacy.error.message };
-    }
-
-    return {
-      data: (legacy.data ?? []).map((row) =>
-        normalizeUserRating({
-          ...row,
-          romance: DEFAULT_RATINGS.romance,
-        })
-      ),
-      error: null,
-    };
-  }
-
-  let fullQuery = supabase
-    .from("ratings")
-    .select(RATING_SELECT)
-    .eq("book_id", bookDbId);
-  if (signal) fullQuery = fullQuery.abortSignal(signal);
-  const full = await fullQuery;
-
-  if (full.error) {
-    if (isNonRetryableDataApiError(full.error.message, full.error.code)) {
-      return { data: [], error: full.error.message };
-    }
-    if (noteMissingColumnFromError("ratings", "romance", full.error.message)) {
-      let legacyQuery = supabase
-        .from("ratings")
-        .select(LEGACY_RATING_SELECT)
-        .eq("book_id", bookDbId);
-      if (signal) legacyQuery = legacyQuery.abortSignal(signal);
-      const legacy = await legacyQuery;
-
-      if (legacy.error) {
-        return { data: [], error: legacy.error.message };
-      }
-
-      return {
-        data: (legacy.data ?? []).map((row) =>
-          normalizeUserRating({
-            ...row,
-            romance: DEFAULT_RATINGS.romance,
-          })
-        ),
-        error: null,
-      };
-    }
-    return { data: [], error: full.error.message };
-  }
-
-  return {
-    data: (full.data ?? []).map((row) => normalizeUserRating(row)),
-    error: null,
-  };
-}
-
-function summarizeCommunityRatings(
-  ratings: ContentRating[]
-): CommunityRatingsSummary {
-  if (ratings.length === 0) {
-    return { averages: null, count: 0 };
-  }
-
-  const averages = Object.fromEntries(
-    RATING_KEYS.map((key) => [key, averageCategory(ratings, key)])
-  ) as ContentRating;
-
-  return { averages, count: ratings.length };
-}
+const BOOK_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
- * Ratings reads must be authorized. Service role for community/user trusted
- * reads; never the anon key (that 401/42501s and inflates Data API failures).
+ * Community aggregates are public. Read them through
+ * rating_public_aggregates as anon. Never the service role, and never
+ * by selecting rating rows.
  */
-function resolveRatingsReadClient(): SupabaseClient | null {
-  const admin = createServiceRoleClient();
-  if (!("error" in admin)) {
-    return admin.supabase;
+function resolvePublicRatingsClient(): SupabaseClient | null {
+  const pub = createPublicReadClient();
+  if ("error" in pub) return null;
+  return pub.supabase;
+}
+
+async function readPublicAggregate(
+  bookDbId: string
+): Promise<CommunityRatingsSummary> {
+  const supabase = resolvePublicRatingsClient();
+  if (!supabase) return unavailableCommunityRatings();
+
+  const { data, error } = await supabase.rpc("rating_public_aggregates", {
+    target_book_id: bookDbId,
+  });
+
+  return communityFromRpcResult({ error, data });
+}
+
+async function resolveAggregateBookId(
+  supabase: SupabaseClient,
+  bookExternalId: string,
+  isbn?: string | null
+): Promise<{ bookId: string | null; error: string | null }> {
+  const slug = bookExternalId.trim();
+  if (BOOK_UUID_RE.test(slug)) {
+    return { bookId: slug, error: null };
   }
-  return null;
+
+  if (slug) {
+    const bySlug = await supabase
+      .from("books")
+      .select("id")
+      .eq("slug", slug)
+      .maybeSingle();
+    if (bySlug.error) return { bookId: null, error: bySlug.error.message };
+    if (bySlug.data?.id) return { bookId: bySlug.data.id, error: null };
+  }
+
+  const candidates = [
+    ...isbnLookupCandidates(isbn),
+    ...isbnLookupCandidates(bookIsbnKey(slug)),
+  ].filter((value, index, list) => list.indexOf(value) === index);
+  if (candidates.length === 0) return { bookId: null, error: null };
+
+  const byIsbn = await supabase
+    .from("books")
+    .select("id")
+    .in("isbn", candidates)
+    .limit(1)
+    .maybeSingle();
+  if (byIsbn.error) return { bookId: null, error: byIsbn.error.message };
+  return { bookId: byIsbn.data?.id ?? null, error: null };
 }
 
 function isMissingRomanceColumn(message: string): boolean {
@@ -460,53 +432,42 @@ export const getCommunityRatings = cache(async function getCommunityRatings(
 ): Promise<CommunityRatingsSummary> {
   noStore();
 
-  if (!isSupabaseConfigured() || isBooksRestDisabled()) {
-    return { averages: null, count: 0 };
+  if (!isSupabaseConfigured()) {
+    return unavailableCommunityRatings();
   }
 
-  const controller = new AbortController();
   try {
     const { withTimeout } = await import("@/lib/provider-resilience");
     return await withTimeout(
       (async () => {
-        const supabase =
-          resolveRatingsReadClient() ?? (await getTrustedUserDataClient());
-        if (!supabase) {
-          return { averages: null, count: 0 };
-        }
+        const supabase = resolvePublicRatingsClient();
+        if (!supabase) return unavailableCommunityRatings();
 
-        const bookId = await findBookIdBySlugOrIsbn(supabase, {
-          slug: bookExternalId,
-          isbn,
-        });
-
-        if (!bookId) {
-          return { averages: null, count: 0 };
-        }
-
-        // One book page query — columns only, filtered by book_id.
-        const result = await fetchAllRatingsForBook(
+        // A known book id still resolves when DISABLE_BOOKS_REST is set.
+        // Equality on the unique slug or isbn index only. No catalog scan.
+        const resolved = await resolveAggregateBookId(
           supabase,
-          bookId,
-          controller.signal
+          bookExternalId,
+          isbn
         );
-        if (result.error) {
-          return { averages: null, count: 0 };
-        }
-
-        return summarizeCommunityRatings(result.data);
+        const decision = resolutionFromBookLookup({
+          externalId: bookExternalId,
+          bookId: resolved.bookId,
+          error: resolved.error,
+        });
+        if ("status" in decision) return decision;
+        return readPublicAggregate(decision.bookId);
       })(),
       2000,
       `community-ratings:${bookExternalId}`
     );
   } catch (error) {
-    controller.abort();
     console.error(
       "[book-detail]",
       bookExternalId,
       error instanceof Error ? error.message : String(error)
     );
-    return { averages: null, count: 0 };
+    return unavailableCommunityRatings();
   }
 });
 
@@ -593,6 +554,14 @@ export type UserReadingStats = {
   /** Most common book genre among rated titles, when available. */
   topGenre: string | null;
 };
+
+function averageCategory(
+  ratings: ContentRating[],
+  key: keyof ContentRating
+): number {
+  const sum = ratings.reduce((total, rating) => total + rating[key], 0);
+  return Math.round((sum / ratings.length) * 10) / 10;
+}
 
 export function computeUserReadingStats(
   ratedBooks: UserRatedBook[]
@@ -1290,13 +1259,7 @@ export async function submitUserRating(
     });
   }
 
-  const allRatings = await fetchAllRatingsForBook(
-    userClient,
-    bookResult.bookDbId
-  );
-  const communityRatings = summarizeCommunityRatings(
-    allRatings.error ? [userRating] : allRatings.data
-  );
+  const communityRatings = await readPublicAggregate(bookResult.bookDbId);
 
   revalidatePath(`/books/${bookExternalId}`, "page");
   revalidatePath("/rated");
